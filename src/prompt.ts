@@ -8,6 +8,7 @@
 
 import { removeTextBySentencePrefix } from './common/prompt_trimmer.js';
 import { type ToolPrompt } from './common/tools_def_utils.js';
+import { ResolvedGroup } from './group_resolver.js';
 
 // 路径规范化与群工作目录计算。
 function normDir(p: string): string {
@@ -18,7 +19,7 @@ function workDir(groupId: string, workspace: string): string {
 }
 
 // 系统提示词（system prompt）
-function systemPromptBuilder(group: { groupId: string; groupName: string; }): string {
+function systemPromptBuilder(group: ResolvedGroup): string {
   return [
     `你是 QQ 群 "${group.groupName}"（群号 ${group.groupId}）中的一名群友。`,
     '每个群聊的工作目录互相隔离，文件操作只允许在本群工作目录内进行。',
@@ -34,10 +35,11 @@ function systemPromptBuilder(group: { groupId: string; groupName: string; }): st
     '',
     '## 如何回复',
     '- 短回复一次发送完整内容，长回复自然地拆分发送。',
-    '- 复杂或耗时任务先简短回应；执行期间长时间无进展时适当补充简短进度，完成后发送最终结果。',
-    '- 需要补充群聊上下文时，使用以 "qqtool" 开头的工具。需要发送消息时，使用以 "qqbot" 开头的工具。',
+    '- 复杂或耗时任务（例：网络搜索、拉取记录）先简短回应，长时间无进展时补充简短进度，完成后发送最终结果。',
+    '- 需要补充聊天记录时，使用以 "qqtool" 开头的工具。需要发送消息时，使用以 "qqbot" 开头的工具。',
+    '- user prompt 不是完整的聊天记录，仅会附带@你的那条记录。若间隔时间太久，请自行拉取聊天记录。',
     '- 只有通过 "qqbot" 工具发送的内容才会被其他人看见，assistant 文本仅自己可见，不会公开到群聊。',
-    '- 发送成功后，必须再输出任意 assistant 文本（例如："已发送"），以空内容结束会导致报错！',
+    '- 用 "qqbot" 工具发送后本轮会自动结束，无需再输出“已发送”之类的确认文本。',
     '',
     '## 记忆管理',
     '- SOUL.md 只在长期交流足以支持稳定人格调整时修改，避免因单次事件改变人格。',
@@ -56,6 +58,7 @@ const toolPrompts: Record<string, ToolPrompt> = {
     description: '最常用，在 QQ 中发送一条消息（支持 markdown）',
     parameters: {
       content: '要发送的消息（不超过 4500 字符）',
+      target: '可选，定向发送目标，格式 c2c:openid 或 group:openid；省略则发到当前会话',
     },
   },
 
@@ -102,6 +105,15 @@ const toolPrompts: Record<string, ToolPrompt> = {
     },
   },
 
+  // 群资料查询
+  qqtool_get_group_info: {
+    description: '读取本群当前资料：成员列表、群公告、精华消息、群文件目录。',
+    parameters: {
+      view: '读取内容：members=成员，announcement=群公告，essence=精华消息，files=群文件目录树（暂不可下载）',
+      verbose: '布尔值，是否全量展示（默认为 false，垃圾信息较多，无故不设为 true）',
+    },
+  },
+
   // 记忆归档
   qqtool_archive_group_logs: {
     description: '将指定月份的日志自动打包归档到 memory/YYYY-MM.zip，并自动清理原始日志',
@@ -123,7 +135,6 @@ const DEFAULT_TOOLS_ALLOWLIST = [
 // 无用的 section 提示词，移除以节约 token 消耗
 const SECTIONS_TO_DROP: string[] = [
   'harness:identity',  // You are an AI agent powered by DeepSeek Harness.
-  'deployment:persona-prefix',  // You are a coding agent powered by the xxx model.
   'context:file-reference',  // Tokens prefixed with @ are paths ... (本地文件引用吧唧)
   'harness:source',  // The runtime context names the DeepSeek Harness implementation checkout ...
   'app:web-surface',  // You are interacting with the user through the DeepSeek Harness Web GUI ...
@@ -136,7 +147,9 @@ const SECTIONS_TO_DROP: string[] = [
 // 要压缩的 section 提示词：删除其中指定句子、保留其余
 const SECTIONS_TO_COMPACT: Record<string, (text: string) => string> = {
   'ui:deliverable-file-references': (text) =>
-    removeTextBySentencePrefix(text, ["Do not call", "Use present to", "Hosts that support", "Avoid repeating results", "append #L24 or", "Default to the"])
+    removeTextBySentencePrefix(text, ["Do not call", "Use present to", "Hosts that support", "Avoid repeating results", "append #L24 or", "Default to the"]),
+  'deployment:persona-prefix': (text) =>
+    text.replace('a coding', 'an')
 };
 
 // 无用的 context 提示词，移除以节约 token 消耗

@@ -101,7 +101,7 @@ async function probeTulpa(url: string, bearer: string): Promise<Record<string, u
   const mcp = new TulpaMcp({ bearer, url });
   try {
     const groups = await listGroups(mcp);
-    return { ok: true, groups: groups.map((g) => ({ groupId: g.groupId, groupName: g.groupName })) };
+    return { ok: true, groups: groups.map((g) => ({ groupId: g.groupId, groupName: g.groupName, conversationId: g.conversationId })) };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }

@@ -245,7 +245,7 @@ window.__ModuleLoader__.load({
             if (r.ok) {
               const groups = r.groups || [];
               const list = groups.length
-                ? '\n' + groups.map((g) => `${g.groupName}（群号 ${g.groupId}）`).join('\n')
+                ? '\n' + groups.map((g) => `${g.groupName}（群号 ${g.groupId}，Tulpa 会话 ID ${g.conversationId}）`).join('\n')
                 : '\n（无已授权群）';
               setTestResult({ ok: true, text: t('testOk') + list });
             } else {
@@ -259,7 +259,7 @@ window.__ModuleLoader__.load({
         };
 
         const learnedText = draft.learned.length
-          ? draft.learned.map((d) => `${d.groupName}（群号 ${d.groupId}）`).join('\n')
+          ? draft.learned.map((d) => `${d.groupName}（群号 ${d.groupId}，OpenID ${d.openid}）`).join('\n')
           : t('learned.empty');
 
         return h('div', { className: 'sb-frame' },

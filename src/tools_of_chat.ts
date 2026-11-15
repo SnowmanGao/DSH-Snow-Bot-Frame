@@ -12,7 +12,6 @@ import { SourcePatcher } from './common/source_patcher.js';
 import { hydrateParameters, type ParamDef } from './common/tools_def_utils.js';
 import type { ToolDef } from './common/dsh_types.js';
 import { qqBotOutbound, qqBotBootstrap } from './bridge/paths.js';
-import type { ResolvedGroup } from './group_resolver.js';
 import { toolPrompts } from './prompt.js';
 
 // 1. 抑制自动发送（durable 路径）：在 route() 里丢弃 assistant/tool 事件。
@@ -61,7 +60,7 @@ const agentSendToolPatcher = new SourcePatcher({
     '    registerSendFileTool(ctx, mediaSender, manager, config, logger);',
     '    // ── 文本发送能力（dsh-snow-bot-frame 注入：暴露服务，工具由插件按 agent 作用域注册） ──',
     "    ctx.reflect.provide('snowbotSendMessage', {",
-    '      async send(content, target, exec, groupId) {',
+    '      async send(content, target, exec) {',
     "        if (typeof content !== 'string' || content.trim().length === 0) {",
     "          throw new Error('qqbot_send_message: content must be a non-empty string');",
     '        }',
@@ -91,8 +90,7 @@ const agentSendToolPatcher = new SourcePatcher({
     '        const chunk = chunks[0];',
     '        const truncated = chunks.length > 1;',
     '        await sender.sendMarkdown(replyTarget, chunk);',
-    '        // target：群聊优先用插件学习出的纯数字群号，未学习时静默回退到原始 openid。',
-    "        const targetId = (replyTarget.scope === 'group' && groupId) ? groupId : replyTarget.targetId;",
+    "        const targetId = replyTarget.targetId;",
     "        const result = truncated ? ('发送已截断（本次仅发送前 ' + limit + ' 字符）') : '发送成功';",
     "        logger.info('[snow-bot] qqbot_send_message → ' + replyTarget.scope + ':' + targetId + (truncated ? '（已截断）' : ''));",
     "        return { result: result, target: replyTarget.scope + ':' + targetId };",
@@ -113,14 +111,13 @@ function applyPatches(enabled: boolean): void {
 // qqbot_send_message 工具定义（在 agent 作用域注册）。
 // send 来自 patch 暴露的 snowbotSendMessage 服务；description 与参数 schema 在 prompt.ts。
 function createSendMessageTool(
-  send: (content: string, target: string | undefined, exec: unknown, groupId: string | undefined) => Promise<{ result: string; target: string }>,
-  getOpenid: () => string | undefined,
-  resolveGroup: (openid: string) => ResolvedGroup | undefined,
+  send: (content: string, target: string | undefined, exec: unknown) => Promise<{ result: string; target: string }>,
 ): ToolDef {
   const { description, parameters } = toolPrompts.qqbot_send_message;
   // 参数结构（type/required）。
   const paramDefs: Record<string, ParamDef> = {
     content: { type: 'string', required: true },
+    target: { type: 'string' },
   };
   return {
     name: 'qqbot_send_message',
@@ -135,11 +132,11 @@ function createSendMessageTool(
       },
       render: (_args: unknown, value: unknown) => [{ type: 'text', text: JSON.stringify(value) }],
     },
-    async execute(args: { content: string; target?: string }, exec: unknown) {
-      // 群号优先用已学习出的纯数字群号，未学习则回退 openid（在 send 内处理）。
-      const openid = getOpenid();
-      const group = openid ? resolveGroup(openid) : undefined;
-      return send(args?.content, args?.target, exec, group?.groupId);
+    async execute(args: { content: string; target?: string }, exec: { concludeTurn?: () => void }) {
+      const result = await send(args?.content, args?.target, exec);
+      // 发送成功后立即结束本轮，避免再生成一轮被抑制的“已发送”确认文本（省时省 token）。
+      try { exec?.concludeTurn?.(); } catch { /* 宿主不支持时忽略 */ }
+      return result;
     },
   };
 }

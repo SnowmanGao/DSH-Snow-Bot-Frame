@@ -16,6 +16,7 @@ import { trimAgentToolsByInject, trimAgentToolsByOfficial } from './common/tools
 import { createSendMessageTool } from './tools_of_chat.js';
 import { createHistoryTools } from './tools_of_history.js';
 import { createMediaTools } from './tools_of_media.js';
+import { createGroupInfoTools } from './tools_of_group.js';
 import { createMemoryTools, ensureGroupFiles } from './tools_of_memory.js';
 import { dbg } from './common/debug_log.js';
 import type { ResolvedConfig } from './config_schema.js';
@@ -76,12 +77,12 @@ const restrictToolsHook: AgentHook = (agent, deps) => {
 
 // 挂钩 1：注册文本发送工具（qqbot_send_message，agent 作用域）。
 const chatToolsHook: AgentHook = (agent, deps) => {
-  let send: ((content: string, target: string | undefined, exec: unknown, groupId: string | undefined) => Promise<{ result: string; target: string; }>) | undefined;
+  let send: ((content: string, target: string | undefined, exec: unknown) => Promise<{ result: string; target: string; }>) | undefined;
   try { send = deps.ctx.get('snowbotSendMessage')?.send; } catch { /* 服务未提供 */ }
   if (typeof send !== 'function') { dbg('[snow-bot] QQ 发送服务不可用（未启用 patch 或 dsh-qqbot 未加载）'); return; }
   const tools = agent.ctx?.tools;
   if (tools && typeof tools.register === 'function') {
-    tools.register(createSendMessageTool(send, () => openidForAgent(agent), (o) => deps.resolver.resolveCached(o)));
+    tools.register(createSendMessageTool(send));
     dbg('[snow-bot] 文本发送工具已注册', agent.id);
   }
 };
@@ -106,6 +107,18 @@ const mediaToolsHook: AgentHook = (agent, deps) => {
     for (const def of defs) tools.register(def);
     dbg('[snow-bot] 媒体工具已注册', agent.id);
   }
+};
+
+// 挂钩 2.6：注册 qqtool_get_group_info 群资料工具（成员/公告/精华/群文件目录）。
+const groupInfoToolsHook: AgentHook = (agent, deps) => {
+  // 公告、精华损坏，暂时不可用
+  // const getOpenid = () => openidForAgent(agent);
+  // const defs = createGroupInfoTools(deps.mcp, getOpenid, (o) => deps.resolver.resolve(o));
+  // const tools = agent.ctx?.tools;
+  // if (tools && typeof tools.register === 'function') {
+  //   for (const def of defs) tools.register(def);
+  //   dbg('[snow-bot] 群资料工具已注册', agent.id);
+  // }
 };
 
 // 挂钩 3：注册记忆工具（qqtool_archive_group_logs）。
@@ -186,7 +199,7 @@ const promptHook: AgentHook = (agent, deps) => {
 };
 
 // 挂钩注册表：新增能力在此追加一行。
-const agentHooks: AgentHook[] = [restrictToolsHook, chatToolsHook, historyToolsHook, mediaToolsHook, memoryToolsHook, promptHook];
+const agentHooks: AgentHook[] = [restrictToolsHook, chatToolsHook, historyToolsHook, mediaToolsHook, groupInfoToolsHook, memoryToolsHook, promptHook];
 
 
 // ========================== 会话运行时 ==========================

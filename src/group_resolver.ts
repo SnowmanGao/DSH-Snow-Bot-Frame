@@ -200,8 +200,13 @@ class GroupResolver {
   }
 
   // 面板展示：已自动学习的群映射。
-  listLearned(): { openid: string; groupId: string; groupName: string }[] {
-    return [...loadLearned()].map(([openid, e]) => ({ openid, groupId: e.groupId, groupName: this.displayName(e.groupId, e.groupName) }));
+  listLearned(): { openid: string; groupId: string; groupName: string; conversationId: string }[] {
+    return [...loadLearned()].map(([openid, e]) => ({
+      openid,
+      groupId: e.groupId,
+      groupName: this.displayName(e.groupId, e.groupName),
+      conversationId: e.conversationId,
+    }));
   }
 }
 
