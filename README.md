@@ -1,5 +1,14 @@
 # DSH Snow Bot Frame
 
+> [!NOTE]
+>
+> **适配版本信息**
+>
+> - 插件版本（`dsh-snow-bot-frame`）：`0.6.1`
+> - QQBot 插件（`@tencent-connect/dsh-qqbot`）：`0.5.6`
+> - Tulpa MCP：`0.5.7`
+> - DSH：`0.3.0-rc.4`
+
 > [!TIP]
 >
 > *和其它 QQ 机器人方案的不同？*
