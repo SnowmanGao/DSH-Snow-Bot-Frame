@@ -16,11 +16,67 @@ function isAgentOwnTool(name: string): boolean {
   return name === 'qqbot_send_message' || name.startsWith('qqtool_');
 }
 
+export interface RestrictResult {
+  applied: string[];
+  skipped: string[];
+}
+
+// 从 agent.ctx.tools 探测当前可见工具名集合；仅在包含至少一个白名单工具时采信，
+// 避免作用域注册表只返回本地工具（空数组）时误删全部白名单。
+function probeVisibleTools(tools: NonNullable<Agent['ctx']['tools']>, allowlist: string[]): Set<string> | undefined {
+  if (typeof tools.list !== 'function') return undefined;
+  try {
+    const items = tools.list();
+    if (!Array.isArray(items) || items.length === 0) return undefined;
+    const names = new Set<string>();
+    for (const item of items) {
+      if (typeof item === 'string') names.add(item);
+      else if (item && typeof (item as { name?: unknown }).name === 'string') names.add((item as { name: string }).name);
+    }
+    return allowlist.some((name) => names.has(name)) ? names : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // 注册表级：restrict 移除白名单外的全局工具。agent 作用域工具自动保留。
-function trimAgentToolsByOfficial(agent: Agent, allowlist: string[]): void {
+// 解决 dsh-qqbot 异步注册 qqbot_send_file 等启动竞态：先按可见工具预过滤，
+// 若 restrict 仍抛出 `unknown inherited tool "..."`，则剔除缺失工具名并安全重试，
+// 避免单个尚未注册的工具导致整条白名单被跳过。
+function trimAgentToolsByOfficial(agent: Agent, allowlist: string[]): RestrictResult | undefined {
   const tools = agent.ctx?.tools;
-  if (!tools || typeof tools.restrict !== 'function') return;
-  tools.restrict({ allow: [...allowlist] });
+  if (!tools || typeof tools.restrict !== 'function') return undefined;
+
+  const skipped: string[] = [];
+  let candidate = [...new Set(allowlist)];
+
+  const visible = probeVisibleTools(tools, candidate);
+  if (visible) {
+    const next: string[] = [];
+    for (const name of candidate) {
+      if (visible.has(name)) next.push(name);
+      else skipped.push(name);
+    }
+    candidate = next;
+  }
+
+  const maxAttempts = candidate.length + 1;
+  for (let i = 0; i < maxAttempts; i++) {
+    try {
+      tools.restrict({ allow: [...candidate] });
+      return { applied: candidate, skipped };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      const match = /unknown inherited tool\s+"([^"]+)"/i.exec(msg);
+      if (!match) throw e;
+      const missing = match[1];
+      const idx = candidate.indexOf(missing);
+      if (idx < 0) throw e;
+      candidate.splice(idx, 1);
+      if (!skipped.includes(missing)) skipped.push(missing);
+    }
+  }
+  return { applied: candidate, skipped };
 }
 
 // 注入级兜底：按白名单过滤提示词里的工具 schema，藏掉 restrict 漏网的动态全局工具。

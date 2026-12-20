@@ -68,7 +68,7 @@ openid → 群的映射靠「最近一条消息的时间戳 + 内容」去 Tulpa
 | `toolAllowlist` | 工具白名单（默认值见 `src/prompt.ts`），本插件的 `qqtool_*` / `qqbot_send_message` 不受此限制、始终可用 |
 | `patchEnabled` | 源码 patch 开关 |
 
-改配置后需重启 DSH 生效。面板可重置 Tulpa 设置 / 工具白名单 / 已配对群聊。
+改配置后需重启 DSH 生效。面板标题动态显示当前版本号（如 `雪人框架（v0.6.1）`），并支持重置 Tulpa 设置 / 工具白名单 / 已配对群聊。
 
 ## 开发与发布
 
@@ -107,8 +107,8 @@ pnpm run pack-only  # 只打包不安装
 
 | 依赖点 | 位置 | 失效表现 | 修复方向 |
 | --- | --- | --- | --- |
-| **对 dsh-qqbot 的源码暴力补丁（3 处）** | `src/tools_of_chat.ts` | bot 又开始自动发 assistant 文本；`qqbot_send_message` 不可用 | 重核 `outbound.js`（route + routeStreamFrame）和 `bootstrap.js`（registerSendFileTool 锚点），更新 before/after。当前适配 `@tencent-connect/dsh-qqbot@0.5.5` |
-| **DSH 事件名 / 服务名** | `src/runtime.ts` | 提示词不注入、工作目录不切换、白名单失效、群不学习 | 核对 `system-prompt/assemble`、`agent/created`、`agent/inbox/claimed`、`session/event`，以及 `ctx.get('workingDirectory')`、`agent.ctx.tools.restrict` |
+| **对 dsh-qqbot 的源码暴力补丁（3 处）** | `src/tools_of_chat.ts` | bot 又开始自动发 assistant 文本；`qqbot_send_message` 不可用 | 重核 `outbound.js`（route 需保留 `TurnTracker` 清理 + routeStreamFrame）和 `bootstrap.js`（registerSendFileTool 锚点与 `turnTracker` 目标解析），更新 before/after。当前适配 `@tencent-connect/dsh-qqbot@0.5.6` |
+| **DSH 事件名 / 服务名** | `src/runtime.ts` | 提示词不注入、工作目录不切换、白名单失效、群不学习 | 核对 `system-prompt/assemble`、`agent/created`、`agent/inbox/claimed`、`session/event`（需 `{ global: true }`），以及 `ctx.get('workingDirectory')`、`agent.ctx.tools.restrict` |
 | **DSH system prompt 段名** | `src/prompt.ts` 的 `SECTIONS_TO_DROP` / `CONTEXTS_TO_DROP` / `SECTIONS_TO_COMPACT` | DSH 升级后提示词里又冒出「You are a coding agent」等底噪 | 用 `~/.workbuddy/skills/dsh-asar-inspect` 重新定位 section/context 的精确 name |
 | **Tulpa MCP 工具名 / 返回结构** | `src/bridge/tulpa.ts`、各 `tools_of_*.ts` | 历史查询、媒体获取、语音转写报错 | 核对 `query_communication_db`（SQL 查 `agent_messages`）、`read_conversation`、`get_context`、`read_message`、`find_people`、`transcribe_voice`、`read_image`、`list_groups` |
 | **Tulpa 消息/语音数据结构** | `src/common/message_purifier.ts`、`src/tools_of_media.ts` | 语音识别不出、媒体 index 错位、图片 404 | 语音不走 `media[]`（在 `voice` 字段，content 占位 `[语音消息]`）；图片靠 `read_image` 取 base64，不是走 HTTP 下载 |
@@ -116,4 +116,4 @@ pnpm run pack-only  # 只打包不安装
 | **schemastery 配置 schema** | `src/config_schema.ts` | 配置面板不显示条目、配置读不到 | 核对 `volatile()` 标记与字段名 |
 | **Tulpa bot 消息入库白名单**（Tulpa 侧，非本插件） | `scripts/qq_message_types.py` 的 `CONTENT_SUBTYPES` | bot 自己发的消息查不到 | 需含子类型 `65`（见 SnowTulpaFix 脚本），改后要重新导入消息库 |
 
-> 排查提示：`dbg()` 调试日志写到桌面 `dsh-snow-bot-frame.debug.log`。提示词注入成功、群学习成功、patch 应用都会有对应输出，先看日志能快速定位是「没挂上」还是「挂了但数据不对」。
+> 排查提示：`dbg()` 调试日志按本地日期写到 `~/.dsh-snow-bot-frame/logs/debug-YYYY-MM-DD.log`（启动及跨日时自动清理早于今天的旧日志）。提示词注入成功、群学习成功、patch 应用都会有对应输出，先看日志能快速定位是「没挂上」还是「挂了但数据不对」。

@@ -5,31 +5,31 @@
 //  控制权交给 AI（通过 qqbot_send_message 工具）。
 //
 //  ！通过修改文件、注入插件源代码实现，需重启 DSH 生效。
-//  ！仅适配 @tencent-connect/dsh-qqbot@0.5.5，破坏性更新会导致失效。
+//  ！仅适配 @tencent-connect/dsh-qqbot@0.5.6，破坏性更新会导致失效。
 // =====================================================================
 
+import { dbg } from './common/debug_log.js';
 import { SourcePatcher } from './common/source_patcher.js';
 import { hydrateParameters, type ParamDef } from './common/tools_def_utils.js';
 import type { ToolDef } from './common/dsh_types.js';
 import { qqBotOutbound, qqBotBootstrap } from './bridge/paths.js';
 import { toolPrompts } from './prompt.js';
 
-// 1. 抑制自动发送（durable 路径）：在 route() 里丢弃 assistant/tool 事件。
+// 1. 抑制自动发送（durable 路径）：在 route() 的 turn/end 清理之后丢弃
+// assistant/tool 事件，避免破坏 TurnTracker 的回合状态跟踪与释放。
 const neverAutoSendPatcher = new SourcePatcher({
   file: qqBotOutbound,
   before: [
-    '        const event = parseEvent(raw);',
-    '        if (event === undefined)',
+    '        if (plan === undefined)',
     '            return;',
-    '        const record = this.manager.findBySessionId(session.header.id);',
+    '        const record = this.manager.findBySessionId(sessionId);',
   ].join('\n'),
   after: [
-    '        const event = parseEvent(raw);',
-    '        if (event === undefined)',
+    '        if (plan === undefined)',
     '            return;',
     "        if (['assistant/chunk', 'assistant/message', 'tool/call', 'tool/result'].includes(event.type))",
     '            return;',
-    '        const record = this.manager.findBySessionId(session.header.id);',
+    '        const record = this.manager.findBySessionId(sessionId);',
   ].join('\n'),
 });
 
@@ -53,11 +53,11 @@ const neverAutoStreamPatcher = new SourcePatcher({
 // 供本插件在 agent 作用域注册 qqbot_send_message 工具（真隔离，避免全局工具）。
 const agentSendToolPatcher = new SourcePatcher({
   file: qqBotBootstrap,
-  before: '    registerSendFileTool(ctx, mediaSender, manager, config, logger);',
+  before: '    registerSendFileTool(ctx, mediaSender, manager, config, logger, turnTracker);',
   // 清除历史版本的注入块（注释 → provide → `});`），防止 after 演进后残留叠加。
-  clear: /    \/\/ ── 文本发送能力（dsh-snow-bot-frame 注入[\s\S]*?\n    \}\);/g,
+  clear: /\n?    \/\/ ── 文本发送能力（dsh-snow-bot-frame 注入[\s\S]*?\n    \}\);/g,
   after: [
-    '    registerSendFileTool(ctx, mediaSender, manager, config, logger);',
+    '    registerSendFileTool(ctx, mediaSender, manager, config, logger, turnTracker);',
     '    // ── 文本发送能力（dsh-snow-bot-frame 注入：暴露服务，工具由插件按 agent 作用域注册） ──',
     "    ctx.reflect.provide('snowbotSendMessage', {",
     '      async send(content, target, exec) {',
@@ -78,7 +78,8 @@ const agentSendToolPatcher = new SourcePatcher({
     "          if (replyTarget === undefined) throw new Error('qqbot_send_message: target 格式错误，需要 c2c:openid 或 group:openid，收到: ' + target);",
     '        }',
     '        else if (exec && exec.agent !== undefined) {',
-    "          replyTarget = manager.findByAgent(exec.agent)?.replyTarget;",
+    '          const agentId = exec.agent.id;',
+    "          replyTarget = (typeof agentId === 'string' && agentId !== '' ? turnTracker.targetFor(agentId) : undefined) ?? manager.findByAgent(exec.agent)?.replyTarget;",
     '        }',
     '        if (replyTarget === undefined) {',
     "          throw new Error('qqbot_send_message: 无法确定发送目标，请显式传 target 参数');",
@@ -101,10 +102,18 @@ const agentSendToolPatcher = new SourcePatcher({
 
 // 按 patchEnabled 统一注入/还原三个 patch（幂等）。
 function applyPatches(enabled: boolean): void {
-  const patchers = [neverAutoSendPatcher, neverAutoStreamPatcher, agentSendToolPatcher];
-  for (const p of patchers) {
-    if (enabled) p.inject();
-    else p.revert();
+  const patchers: [string, SourcePatcher][] = [
+    ['neverAutoSendPatcher', neverAutoSendPatcher],
+    ['neverAutoStreamPatcher', neverAutoStreamPatcher],
+    ['agentSendToolPatcher', agentSendToolPatcher],
+  ];
+  for (const [name, p] of patchers) {
+    if (enabled) {
+      if (p.inject()) dbg('[snow-bot] 源码补丁已注入：', name);
+      else if (!p.isInjected()) dbg('[snow-bot] 源码补丁未命中（dsh-qqbot 版本可能不兼容）：', name);
+    } else if (p.revert()) {
+      dbg('[snow-bot] 源码补丁已还原：', name);
+    }
   }
 }
 

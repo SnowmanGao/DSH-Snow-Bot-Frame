@@ -25,10 +25,16 @@ const qqBotBootstrap = join(qqBotLib, 'gateway', 'bootstrap.js');
 // dsh-qqbot 的会话偏好（openid → sessionId 映射，由官方插件维护落盘）
 const qqbotPrefs = join(homedir(), '.dsh-qqbot', 'model-prefs.json');
 
+// 本插件数据根目录（learned-groups.json、按日调试日志等）
+const pluginDataDir = join(homedir(), '.dsh-snow-bot-frame');
+
 // 本插件自动学习的 openid → 群 映射（无需手填，靠消息时间戳+内容配对后落盘）
-const learnedGroupsFile = join(homedir(), '.dsh-snow-bot-frame', 'learned-groups.json');
+const learnedGroupsFile = join(pluginDataDir, 'learned-groups.json');
+
+// 本插件调试日志目录（按本地日期分文件：debug-YYYY-MM-DD.log，自动清理昨日及更早日志）
+const debugLogDir = join(pluginDataDir, 'logs');
 
 // desktop profile 根目录（配置写回 cordis.patch.yml 的目标）
 const desktopProfileDir = join(dshHome, 'profiles', 'desktop');
 
-export { dshHome, qqBotLib, qqBotOutbound, qqBotBootstrap, desktopProfileDir, qqbotPrefs, learnedGroupsFile };
+export { dshHome, qqBotLib, qqBotOutbound, qqBotBootstrap, desktopProfileDir, qqbotPrefs, pluginDataDir, learnedGroupsFile, debugLogDir };

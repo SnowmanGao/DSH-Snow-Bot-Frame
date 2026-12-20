@@ -21,7 +21,7 @@ function apply(ctx: Ctx, config: TulpaLiteConfig) {
   const mcp = new TulpaMcp({ bearer: cfg.bearer, url: cfg.endpoint });
   const resolver = new GroupResolver(mcp, ctx.logger);
   const rt: Runtime = {
-    deps: { ctx, cfg, mcp, resolver },
+    deps: { ctx, cfg, mcp, resolver, pendingChatAgents: new Set(), chatRegistered: new WeakSet() },
     workspaceTitle: cfg.ws.split(/[\\/]/).filter(Boolean).pop() ?? 'QQAgent',
     attached: new Set(), hooked: new Set(),
   };

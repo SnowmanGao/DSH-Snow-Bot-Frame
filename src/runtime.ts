@@ -42,6 +42,8 @@ interface HookDeps {
   cfg: ResolvedConfig;
   mcp: TulpaMcp;
   resolver: GroupResolver;
+  pendingChatAgents: Set<Agent>;
+  chatRegistered: WeakSet<Agent>;
 }
 
 type AgentHook = (agent: Agent, deps: HookDeps) => void;
@@ -68,23 +70,47 @@ function isQQAgent(agent: Agent, cfg: ResolvedConfig): boolean {
 // 顺带屏蔽 skill 目录注入（dsh-tool-skill 检查 skill 工具是否可见）。
 const restrictToolsHook: AgentHook = (agent, deps) => {
   try {
-    trimAgentToolsByOfficial(agent, deps.cfg.toolAllowlist);
-    dbg('[snow-bot] 注册表级工具白名单已应用', agent.id);
+    const res = trimAgentToolsByOfficial(agent, deps.cfg.toolAllowlist);
+    if (res?.skipped.length) {
+      dbg('[snow-bot] 注册表级工具白名单已应用（跳过未注册工具：', res.skipped.join(', '), '）', agent.id);
+    } else {
+      dbg('[snow-bot] 注册表级工具白名单已应用', agent.id);
+    }
   } catch (e) {
     dbg('[snow-bot] 注册表级工具白名单失败：', String(e));
   }
 };
 
-// 挂钩 1：注册文本发送工具（qqbot_send_message，agent 作用域）。
-const chatToolsHook: AgentHook = (agent, deps) => {
+// 尝试给单个 agent 注册 qqbot_send_message（幂等）；服务未就绪返回 false。
+function tryRegisterChatTool(agent: Agent, deps: HookDeps, source: 'created' | 'inject' | 'assemble'): boolean {
+  if (deps.chatRegistered.has(agent)) {
+    deps.pendingChatAgents.delete(agent);
+    return true;
+  }
   let send: ((content: string, target: string | undefined, exec: unknown) => Promise<{ result: string; target: string; }>) | undefined;
   try { send = deps.ctx.get('snowbotSendMessage')?.send; } catch { /* 服务未提供 */ }
-  if (typeof send !== 'function') { dbg('[snow-bot] QQ 发送服务不可用（未启用 patch 或 dsh-qqbot 未加载）'); return; }
+  if (typeof send !== 'function') return false;
   const tools = agent.ctx?.tools;
   if (tools && typeof tools.register === 'function') {
     tools.register(createSendMessageTool(send));
-    dbg('[snow-bot] 文本发送工具已注册', agent.id);
+    deps.chatRegistered.add(agent);
+    deps.pendingChatAgents.delete(agent);
+    dbg(
+      source === 'created' ? '[snow-bot] 文本发送工具已注册' : `[snow-bot] 文本发送工具已补注册（${source}）`,
+      agent.id,
+    );
+    return true;
   }
+  return false;
+}
+
+// 挂钩 1：注册文本发送工具（qqbot_send_message，agent 作用域）。
+// dsh-qqbot 异步 bootstrapGateway 期间可能晚于首轮 agent/created 提供 snowbotSendMessage，
+// 未就绪时记入 pendingChatAgents，待服务就绪（ctx.inject）或首轮 assemble 前自动补注册。
+const chatToolsHook: AgentHook = (agent, deps) => {
+  if (tryRegisterChatTool(agent, deps, 'created')) return;
+  deps.pendingChatAgents.add(agent);
+  dbg('[snow-bot] QQ 发送服务暂不可用（未启用 patch 或 dsh-qqbot 仍在启动，稍后自动补注册）', agent.id);
 };
 
 // 挂钩 2：注册 4 个 qqtool 历史工具。
@@ -140,6 +166,8 @@ const memoryToolsHook: AgentHook = (agent, deps) => {
 const promptHook: AgentHook = (agent, deps) => {
   let lastGroupId: string | undefined; // 上一次注入的群：日志降频，仅群对象变化时打印
   agent.ctx.on('system-prompt/assemble', async (_assembly: any, _context: any, next: () => Promise<any>) => {
+    // 兜底：若 agent/created 时 dsh-qqbot 尚未就绪，在组装提示词前补注册 qqbot_send_message。
+    if (deps.pendingChatAgents.has(agent)) tryRegisterChatTool(agent, deps, 'assemble');
     const assembled = await next();
     const openid = openidForAgent(agent);
     // openid 尚未就绪：本轮不注入，下轮再试
@@ -271,6 +299,17 @@ function onSessionEvent(rt: Runtime, session: any, event: any) {
 function registerEvents(rt: Runtime): void {
   const ctx = rt.deps.ctx;
 
+  // 监听 snowbotSendMessage 服务就绪：为启动竞态期间漏注册的 agent 补挂 qqbot_send_message。
+  ctx.inject?.(['snowbotSendMessage'], () => {
+    for (const agent of [...rt.deps.pendingChatAgents]) {
+      try {
+        tryRegisterChatTool(agent, rt.deps, 'inject');
+      } catch (e) {
+        dbg('[snow-bot] 补注册文本发送工具失败：', String(e));
+      }
+    }
+  });
+
   // 补挂现存 agent。
   const agents = ctx.get('agents');
   if (typeof agents?.list === 'function') {
@@ -287,7 +326,8 @@ function registerEvents(rt: Runtime): void {
   // agent/inbox/claimed 早于 system-prompt/assemble，首条消息即触发学习。
   ctx.on('agent/inbox/claimed', ({ agent, message }: { agent: Agent; message: unknown; }) => onInboxClaimed(rt, agent, message));
 
-  ctx.on('session/event', (session, event) => onSessionEvent(rt, session, event));
+  // session/event 按会话作用域派发，根作用域需带 { global: true } 才能收到桌面恢复的 agent 事件。
+  ctx.on('session/event', (session, event) => onSessionEvent(rt, session, event), { global: true });
 }
 
 export { registerEvents };

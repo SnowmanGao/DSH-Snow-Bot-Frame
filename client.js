@@ -86,7 +86,10 @@ window.__ModuleLoader__.load({
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = await res.json();
       if (!data.ok) throw new Error(data.error || 'load failed');
-      return data.config || {};
+      return {
+        config: data.config || {},
+        version: typeof data.version === 'string' ? data.version.trim() : '',
+      };
     }
 
     async function saveConfig(config) {
@@ -162,7 +165,7 @@ window.__ModuleLoader__.load({
       const t = ctx.locale.bind(NS);
 
       // 配置表单：文案全部经 t 取，不硬编码。
-      function SettingsPanel() {
+      function SettingsPanel(props) {
         const [draft, setDraft] = useState(null);
         const [loadError, setLoadError] = useState(null);
         const [busy, setBusy] = useState(false);
@@ -173,7 +176,11 @@ window.__ModuleLoader__.load({
         useEffect(() => {
           let alive = true;
           loadConfig()
-            .then((config) => { if (alive) setDraft(fromValue(config)); })
+            .then(({ config, version }) => {
+              if (!alive) return;
+              setDraft(fromValue(config));
+              if (typeof props.onVersion === 'function') props.onVersion(version);
+            })
             .catch((e) => { if (alive) setLoadError(e.message); });
           return () => { alive = false; };
         }, []);
@@ -298,10 +305,12 @@ window.__ModuleLoader__.load({
 
       // 侧边栏入口点击后展示的主面板：复用同一份配置表单，包一层滚动容器。
       function MainPanel() {
+        const [version, setVersion] = useState('');
+        const title = version ? `${t('title')}（v${version}）` : t('title');
         return h('div', { className: 'sb-main' },
           h('div', { className: 'sb-main-inner' },
-            h('div', { className: 'sb-title' }, t('title')),
-            h(SettingsPanel)));
+            h('div', { className: 'sb-title' }, title),
+            h(SettingsPanel, { onVersion: setVersion })));
       }
 
       // 主侧边栏入口：参考官方 dsh-qqbot，经 layout 服务注册 sidebar.panellist（入口）+ main（面板）。

@@ -28,6 +28,17 @@ import { desktopProfileDir } from './paths.js';
 const ENTRY_ID = 'dsh-snow-bot-frame';
 const CONFIG_PATH = '/snow-bot/config';
 
+// 从 package.json 动态读取当前插件版本号（避免硬编码，发版自动更新）。
+function readPluginVersion(): string {
+  try {
+    const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+    return typeof pkg?.version === 'string' ? pkg.version.trim() : '';
+  } catch {
+    return '';
+  }
+}
+const PLUGIN_VERSION = readPluginVersion();
+
 // 配置字段校验（对齐 config_schema.ts 的 Config 字段），非法返回 null。
 function validateConfig(value: unknown): Record<string, unknown> | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
@@ -116,7 +127,7 @@ function registerConfigRoutes(ctx: Ctx, getConfig: () => Record<string, unknown>
 
     const handler = async (req: any, res: any) => {
       if (req.method === 'GET') {
-        sendJson(res, 200, { ok: true, config: getConfig() });
+        sendJson(res, 200, { ok: true, version: PLUGIN_VERSION, config: getConfig() });
         return;
       }
 

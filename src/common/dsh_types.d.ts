@@ -29,8 +29,15 @@ export interface Agent {
     [k: string]: unknown;
   };
   ctx: {
-    on(event: string, handler: (...args: any[]) => any): () => void;
-    tools: { register(def: unknown): unknown; restrict?(filter: { allow?: string[]; deny?: string[] }): unknown; };
+    on(event: string, handler: (...args: any[]) => any, options?: { global?: boolean; [k: string]: unknown }): () => void;
+    tools: {
+      register(def: unknown): unknown;
+      restrict?(filter: { allow?: string[]; deny?: string[] }): unknown;
+      list?(): unknown[];
+      has?(name: string): boolean;
+      get?(name: string, agent?: unknown): unknown;
+      [k: string]: unknown;
+    };
     [k: string]: unknown;
   };
   [k: string]: unknown;
@@ -38,7 +45,7 @@ export interface Agent {
 
 // Cordis 插件上下文
 export interface Ctx {
-  on(event: string, handler: (...args: any[]) => any): () => void;
+  on(event: string, handler: (...args: any[]) => any, options?: { global?: boolean; [k: string]: unknown }): () => void;
   get(name: string): any;
   // 可选注入服务（如 webServer）；deps 未就绪时回调不运行，就绪/替换时重跑
   inject?(names: string[], callback: (scoped: { [k: string]: any; effect?(fn: () => () => void, id?: string): void; }) => void): void;
